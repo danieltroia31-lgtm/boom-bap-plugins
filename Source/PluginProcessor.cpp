@@ -1,0 +1,260 @@
+#include "PluginProcessor.h"
+#include <cmath>
+#include <algorithm>
+
+static const char* noteNames[] = {"Do","Do#","Re","Mib","Mi","Fa","Fa#","Sol","Lab","La","Sib","Si"};
+
+class Editor final : public juce::AudioProcessorEditor, public juce::FileDragAndDropTarget, private juce::Timer {
+public:
+  explicit Editor(SampleLabProcessor& p) : AudioProcessorEditor(&p), proc(p) {
+    setSize(760, 620);
+    title.setText("BOOM BAP SAMPLE LAB", juce::dontSendNotification);
+    title.setFont(juce::FontOptions(34.0f, juce::Font::bold));
+    title.setColour(juce::Label::textColourId, juce::Colour(0xffffcf00));
+    addAndMakeVisible(title);
+    info.setText("Trascina qui MP3/WAV/AIFF  •  pitch senza cambiare durata  •  16 chop sui pad", juce::dontSendNotification);
+    info.setColour(juce::Label::textColourId, juce::Colours::white);
+    addAndMakeVisible(info);
+    load.setButtonText("CARICA SAMPLE MP3/WAV");
+    load.onClick = [this] {
+      chooser = std::make_unique<juce::FileChooser>("Scegli sample", juce::File::getSpecialLocation(juce::File::userHomeDirectory), "*.mp3;*.wav;*.aif;*.aiff;*.m4a");
+      chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+        [this](const juce::FileChooser& fc){ auto f=fc.getResult(); if(f.existsAsFile()){ proc.loadFile(f); refresh(); }});
+    };
+    addAndMakeVisible(load);
+    loop.setButtonText("PLAY / STOP LOOP");
+    loop.onClick = [this]{ proc.toggleLoop(); };
+    addAndMakeVisible(loop);
+    pitch.setSliderStyle(juce::Slider::LinearHorizontal);
+    pitch.setTextBoxStyle(juce::Slider::TextBoxRight, false, 70, 24);
+    addAndMakeVisible(pitch);
+    pitchLabel.setText("PITCH semitoni (durata uguale)", juce::dontSendNotification);
+    pitchLabel.setColour(juce::Label::textColourId, juce::Colours::white);
+    addAndMakeVisible(pitchLabel);
+    const char* modes[] = {"CHOP SICURI", "CHOP SOUL", "CHOP MICRO"};
+    for (int i=0;i<3;++i){ mode[i].setButtonText(modes[i]); mode[i].onClick=[this,i]{ proc.makeChops(i); refresh(); }; addAndMakeVisible(mode[i]); }
+    for (int i=0;i<16;++i){ pads[i].setButtonText("PAD " + juce::String(i+1)); pads[i].onClick=[this,i]{ proc.triggerChop(i); }; addAndMakeVisible(pads[i]); }
+    exportBtn.setButtonText("ESPORTA 16 CHOP WAV PER I PAD MK2");
+    exportBtn.onClick=[this]{ status.setText(proc.exportChops(), juce::dontSendNotification); };
+    addAndMakeVisible(exportBtn);
+    status.setColour(juce::Label::textColourId, juce::Colour(0xff00c2ff));
+    status.setJustificationType(juce::Justification::centred);
+    addAndMakeVisible(status);
+    analysis.setColour(juce::Label::textColourId, juce::Colours::white);
+    analysis.setJustificationType(juce::Justification::centred);
+    addAndMakeVisible(analysis);
+    pitchAttach = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(proc.apvts, "pitch", pitch);
+    refresh(); startTimerHz(5);
+  }
+  bool isInterestedInFileDrag(const juce::StringArray&) override { return true; }
+  void filesDropped(const juce::StringArray& files, int, int) override {
+    if (!files.isEmpty()) { proc.loadFile(juce::File(files[0])); refresh(); }
+  }
+  void paint(juce::Graphics& g) override {
+    g.fillAll(juce::Colour(0xff151515));
+    g.setColour(juce::Colour(0xffe63946)); g.fillRect(0,0,getWidth(),8);
+    g.setColour(juce::Colours::white); g.drawRect(getLocalBounds(),3);
+    auto wave = juce::Rectangle<int>(24, 118, getWidth()-48, 92);
+    g.setColour(juce::Colour(0xff222222)); g.fillRect(wave);
+    const auto& s = proc.getSample();
+    if (s.getNumSamples()>0) {
+      g.setColour(juce::Colour(0xffffcf00));
+      for(int x=0;x<wave.getWidth();++x){
+        int start=(int)((double)x/wave.getWidth()*s.getNumSamples());
+        int len=juce::jmax(1,s.getNumSamples()/wave.getWidth());
+        float peak=0; for(int ch=0;ch<s.getNumChannels();++ch) peak=juce::jmax(peak,s.getMagnitude(ch,start,juce::jmin(len,s.getNumSamples()-start)));
+        int h=juce::jmax(2,(int)(peak*wave.getHeight()));
+        g.drawVerticalLine(wave.getX()+x, wave.getCentreY()-h/2, wave.getCentreY()+h/2);
+      }
+      g.setColour(juce::Colour(0xff00c2ff));
+      for(auto& c: proc.getChops()){ int x=wave.getX()+(int)((double)c.start/s.getNumSamples()*wave.getWidth()); g.drawVerticalLine(x,wave.getY(),wave.getBottom()); }
+    } else {
+      g.setColour(juce::Colours::white); g.drawText("TRASCINA QUI IL SAMPLE", wave, juce::Justification::centred);
+    }
+  }
+  void resized() override {
+    auto r=getLocalBounds().reduced(24);
+    title.setBounds(r.removeFromTop(46)); info.setBounds(r.removeFromTop(26)); r.removeFromTop(100);
+    auto row=r.removeFromTop(44); load.setBounds(row.removeFromLeft(360).reduced(4)); loop.setBounds(row.reduced(4));
+    pitchLabel.setBounds(r.removeFromTop(24)); pitch.setBounds(r.removeFromTop(36));
+    analysis.setBounds(r.removeFromTop(52));
+    auto m=r.removeFromTop(42); for(int i=0;i<3;++i) mode[i].setBounds(m.removeFromLeft(m.getWidth()/(3-i)).reduced(4));
+    auto grid=r.removeFromTop(176);
+    for(int i=0;i<16;++i){ int col=i%4,row2=i/4; pads[i].setBounds(grid.getX()+col*grid.getWidth()/4, grid.getY()+row2*44, grid.getWidth()/4, 44); pads[i].setBounds(pads[i].getBounds().reduced(4)); }
+    exportBtn.setBounds(r.removeFromTop(46).reduced(80,4)); status.setBounds(r.removeFromTop(54));
+  }
+private:
+  void timerCallback() override { analysis.setText(proc.analysisText(), juce::dontSendNotification); }
+  void refresh(){ status.setText(proc.fileName.isEmpty()?"Carica un sample per iniziare":proc.fileName, juce::dontSendNotification); repaint(); }
+  SampleLabProcessor& proc;
+  juce::Label title,info,pitchLabel,status,analysis;
+  juce::TextButton load,loop,mode[3],pads[16],exportBtn;
+  juce::Slider pitch;
+  std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> pitchAttach;
+  std::unique_ptr<juce::FileChooser> chooser;
+};
+
+SampleLabProcessor::SampleLabProcessor()
+ : AudioProcessor(BusesProperties().withOutput("Output", juce::AudioChannelSet::stereo(), true)),
+   apvts(*this,nullptr,"State",makeLayout()) {
+  for(auto& c:chops){c.start=0;c.end=0;}
+}
+juce::AudioProcessorValueTreeState::ParameterLayout SampleLabProcessor::makeLayout(){
+  return { std::make_unique<juce::AudioParameterFloat>("pitch","Pitch semitoni",juce::NormalisableRange<float>(-12.0f,12.0f,1.0f),0.0f),
+           std::make_unique<juce::AudioParameterFloat>("gain","Volume",juce::NormalisableRange<float>(-24.0f,12.0f,0.1f),0.0f) };
+}
+void SampleLabProcessor::prepareToPlay(double sr,int){
+  hostSampleRate=sr;
+  loopStretch.presetDefault(2,(float)sr);
+  for(auto& v:voices) v.stretch.presetDefault(2,(float)sr);
+}
+bool SampleLabProcessor::isBusesLayoutSupported(const BusesLayout& l) const {
+  return l.getMainOutputChannelSet()==juce::AudioChannelSet::stereo() || l.getMainOutputChannelSet()==juce::AudioChannelSet::mono();
+}
+bool SampleLabProcessor::loadFile(const juce::File& file){
+  juce::AudioFormatManager fm; fm.registerBasicFormats();
+  std::unique_ptr<juce::AudioFormatReader> reader(fm.createReaderFor(file));
+  if(!reader) return false;
+  juce::AudioBuffer<float> buf((int)reader->numChannels,(int)reader->lengthInSamples);
+  reader->read(&buf,0,(int)reader->lengthInSamples,0,true,true);
+  const juce::ScopedLock sl(lock);
+  sample=std::move(buf); fileSampleRate=reader->sampleRate; fileName=file.getFileName();
+  analyse(); makeChops(1);
+  return true;
+}
+void SampleLabProcessor::analyse(){
+  detectedRoot=-1; detectedBpm=0;
+  if(sample.getNumSamples()<4096) return;
+  // Chroma with Goertzel on notes C2..C6, Krumhansl major/minor profiles.
+  double chroma[12]={};
+  int frames=juce::jmin(40, sample.getNumSamples()/8192);
+  for(int f=0;f<frames;++f){
+    int start=f*sample.getNumSamples()/juce::jmax(1,frames);
+    for(int midi=36;midi<=84;++midi){
+      double freq=440.0*std::pow(2.0,(midi-69)/12.0);
+      double w=2.0*juce::MathConstants<double>::pi*freq/fileSampleRate;
+      double coeff=2.0*std::cos(w), s0=0,s1=0,s2=0;
+      int n=juce::jmin(8192,sample.getNumSamples()-start);
+      for(int i=0;i<n;++i){ double x=sample.getSample(0,start+i); s0=x+coeff*s1-s2; s2=s1; s1=s0; }
+      double power=s1*s1+s2*s2-coeff*s1*s2;
+      chroma[midi%12]+=std::sqrt(juce::jmax(0.0,power));
+    }
+  }
+  static const double majorP[12]={6.35,2.23,3.48,2.33,4.38,4.09,2.52,5.19,2.39,3.66,2.29,2.88};
+  static const double minorP[12]={6.33,2.68,3.52,5.38,2.60,3.53,2.54,4.75,3.98,2.69,3.34,3.17};
+  double best=-1e100;
+  for(int root=0;root<12;++root) for(int minor=0;minor<2;++minor){
+    double score=0; for(int i=0;i<12;++i) score+=chroma[(root+i)%12]*(minor?minorP[i]:majorP[i]);
+    if(score>best){best=score;detectedRoot=root;detectedMinor=minor!=0;}
+  }
+  // Rough BPM from onset-energy autocorrelation, folded to 70..140.
+  int hop=512; int n=sample.getNumSamples()/hop; std::vector<float> env(n,0), nov(n,0);
+  for(int i=0;i<n;++i){ float e=0; for(int j=0;j<hop;++j){float x=sample.getSample(0,i*hop+j); e+=x*x;} env[i]=std::sqrt(e/hop); }
+  for(int i=1;i<n;++i) nov[i]=juce::jmax(0.0f,env[i]-env[i-1]);
+  double bestScore=-1; int bestLag=0;
+  for(int lag=(int)(fileSampleRate*60.0/140.0/hop); lag<=(int)(fileSampleRate*60.0/70.0/hop) && lag<n; ++lag){
+    double sc=0; for(int i=lag;i<n;++i) sc+=nov[i]*nov[i-lag];
+    if(sc>bestScore){bestScore=sc;bestLag=lag;}
+  }
+  if(bestLag>0) detectedBpm=60.0*fileSampleRate/(bestLag*hop);
+}
+void SampleLabProcessor::makeChops(int mode){
+  int total=sample.getNumSamples(); if(total<=0) return;
+  std::vector<int> points;
+  if(mode==1){
+    int hop=256; int n=total/hop; std::vector<float> env(n,0);
+    for(int i=0;i<n;++i){float e=0;for(int j=0;j<hop;++j){float x=sample.getSample(0,i*hop+j);e+=x*x;}env[i]=std::sqrt(e/hop);}
+    std::vector<std::pair<float,int>> peaks;
+    int minDist=(int)(fileSampleRate*0.18/hop);
+    for(int i=2;i<n-2;++i){ float d=env[i]-env[i-1]; if(d>0.01f && d>=env[i+1]-env[i]) peaks.push_back({d,i}); }
+    std::sort(peaks.begin(),peaks.end(),[](auto&a,auto&b){return a.first>b.first;});
+    std::vector<int> chosen;
+    for(auto&p:peaks){ bool ok=true; for(int c:chosen) if(std::abs(c-p.second)<minDist) ok=false; if(ok) chosen.push_back(p.second); if((int)chosen.size()>=15) break; }
+    std::sort(chosen.begin(),chosen.end()); points.push_back(0); for(int c:chosen) points.push_back(c*hop);
+  }
+  while((int)points.size()<16){
+    int idx=(int)points.size(); points.push_back((int)((double)idx/16.0*total));
+    std::sort(points.begin(),points.end()); points.erase(std::unique(points.begin(),points.end()),points.end());
+    if((int)points.size()>=16) break;
+    // force grid fill if duplicates prevented progress
+    if(idx>30) break;
+  }
+  if((int)points.size()>16) points.resize(16);
+  if((int)points.size()<16){ points.clear(); for(int i=0;i<16;++i) points.push_back((int)((double)i/16.0*total)); }
+  for(int i=0;i<16;++i){
+    int s=points[i]; int e=(i<15?points[i+1]:total);
+    if(mode==2) e=juce::jmin(e,s+(int)(fileSampleRate*0.35));
+    chops[i]={s,juce::jmax(s+1,e)};
+  }
+}
+void SampleLabProcessor::triggerChop(int index,float velocity){
+  if(index<0||index>=16||sample.getNumSamples()<=0) return;
+  const juce::ScopedLock sl(lock);
+  auto& v=voices[index]; v.active=true; v.chop=index; v.pos=chops[index].start; v.end=chops[index].end; v.gain=velocity;
+  v.stretch.reset(); v.stretch.setTransposeSemitones(apvts.getRawParameterValue("pitch")->load());
+}
+void SampleLabProcessor::toggleLoop(){ loopOn=!loopOn; loopPos=0; loopStretch.reset(); loopStretch.setTransposeSemitones(apvts.getRawParameterValue("pitch")->load()); }
+juce::String SampleLabProcessor::keyText() const {
+  if(detectedRoot<0) return "Key da verificare";
+  int semis=(int)std::round(apvts.getRawParameterValue("pitch")->load());
+  int root=((detectedRoot+semis)%12+12)%12; int fifth=(root+7)%12;
+  return juce::String(noteNames[root])+(detectedMinor?" minore":" maggiore")+"  |  Basso: "+noteNames[root]+" / quinta "+noteNames[fifth];
+}
+juce::String SampleLabProcessor::analysisText() const {
+  if(sample.getNumSamples()<=0) return "Nessun sample caricato";
+  double secs=sample.getNumSamples()/fileSampleRate;
+  return "Originale: "+juce::String(detectedRoot>=0?noteNames[detectedRoot]:"?")+(detectedMinor?" min":" mag")+
+         "  ->  Ora: "+keyText()+"\nBPM stimato sample: "+juce::String(detectedBpm,1)+
+         "  |  BPM Maschine: "+juce::String(hostBpm.load(),1)+"  |  Durata: "+juce::String(secs,1)+"s";
+}
+juce::String SampleLabProcessor::exportChops(){
+  if(sample.getNumSamples()<=0) return "Carica prima un sample";
+  auto dir=juce::File::getSpecialLocation(juce::File::userDesktopDirectory).getChildFile("BoomBapChops-"+juce::Time::getCurrentTime().formatted("%Y%m%d-%H%M%S"));
+  dir.createDirectory();
+  float semis=apvts.getRawParameterValue("pitch")->load();
+  for(int i=0;i<16;++i){
+    int len=chops[i].end-chops[i].start; if(len<=0) continue;
+    juce::AudioBuffer<float> in(2,len), out(2,len);
+    for(int ch=0;ch<2;++ch){ int src=juce::jmin(ch,sample.getNumChannels()-1); in.copyFrom(ch,0,sample,src,chops[i].start,len); }
+    signalsmith::stretch::SignalsmithStretch<float> st; st.presetDefault(2,(float)fileSampleRate); st.setTransposeSemitones(semis);
+    const float* ins[2]={in.getReadPointer(0),in.getReadPointer(1)}; float* outs[2]={out.getWritePointer(0),out.getWritePointer(1)};
+    st.process(ins,len,outs,len);
+    // anti-click fades
+    int fade=juce::jmin(256,len/2);
+    for(int ch=0;ch<2;++ch) for(int j=0;j<fade;++j){ float g=(float)j/fade; out.setSample(ch,j,out.getSample(ch,j)*g); out.setSample(ch,len-1-j,out.getSample(ch,len-1-j)*g); }
+    auto file=dir.getChildFile("PAD"+juce::String(i+1).paddedLeft('0',2)+"-chop.wav");
+    juce::WavAudioFormat wav; std::unique_ptr<juce::FileOutputStream> os(file.createOutputStream());
+    if(os){ std::unique_ptr<juce::AudioFormatWriter> w(wav.createWriterFor(os.release(),fileSampleRate,2,24,{},0)); if(w) w->writeFromAudioSampleBuffer(out,0,len); }
+  }
+  dir.revealToUser();
+  return "16 chop esportati sul Desktop: trascina PAD01..PAD16 sui pad MK2";
+}
+void SampleLabProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi){
+  juce::ScopedNoDenormals noDenormals;
+  buffer.clear();
+  if(auto* ph=getPlayHead()) if(auto pos=ph->getPosition()) if(auto b=pos->getBpm()) hostBpm.store(*b);
+  for(auto meta:midi){ auto m=meta.getMessage(); if(m.isNoteOn()){ int idx=m.getNoteNumber()-36; if(idx<0||idx>=16) idx=m.getNoteNumber()-60; if(idx>=0&&idx<16) triggerChop(idx,m.getFloatVelocity()); } }
+  const juce::ScopedLock sl(lock);
+  if(sample.getNumSamples()<=0) return;
+  int n=buffer.getNumSamples(); double ratio=fileSampleRate/hostSampleRate;
+  float gain=juce::Decibels::decibelsToGain(apvts.getRawParameterValue("gain")->load());
+  auto render=[&](signalsmith::stretch::SignalsmithStretch<float>& st,double& pos,double end,float vgain){
+    juce::AudioBuffer<float> in(2,n), out(2,n); in.clear(); out.clear();
+    for(int i=0;i<n;++i){
+      if(pos>=end) break;
+      int idx=(int)pos;
+      for(int ch=0;ch<2;++ch){ int src=juce::jmin(ch,sample.getNumChannels()-1); in.setSample(ch,i,sample.getSample(src,juce::jmin(idx,sample.getNumSamples()-1))); }
+      pos+=ratio;
+    }
+    const float* ins[2]={in.getReadPointer(0),in.getReadPointer(1)}; float* outs[2]={out.getWritePointer(0),out.getWritePointer(1)};
+    st.setTransposeSemitones(apvts.getRawParameterValue("pitch")->load());
+    st.process(ins,n,outs,n);
+    for(int ch=0;ch<buffer.getNumChannels();++ch) buffer.addFrom(ch,0,out,juce::jmin(ch,1),0,n,vgain*gain);
+  };
+  if(loopOn){ render(loopStretch,loopPos,sample.getNumSamples(),1.0f); if(loopPos>=sample.getNumSamples()) loopPos=0; }
+  for(auto& v:voices) if(v.active){ render(v.stretch,v.pos,v.end,v.gain); if(v.pos>=v.end) v.active=false; }
+}
+juce::AudioProcessorEditor* SampleLabProcessor::createEditor(){ return new Editor(*this); }
+void SampleLabProcessor::getStateInformation(juce::MemoryBlock& dest){ if(auto xml=apvts.copyState().createXml()) copyXmlToBinary(*xml,dest); }
+void SampleLabProcessor::setStateInformation(const void* data,int size){ if(auto xml=getXmlFromBinary(data,size)) apvts.replaceState(juce::ValueTree::fromXml(*xml)); }
+juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter(){ return new SampleLabProcessor(); }
