@@ -38,6 +38,9 @@ public:
   void toggleLoop();
   juce::String exportChops();
   juce::String analysisText() const;
+  juce::String suggestionText() const;
+  void applySuggestion(int index);
+  juce::String exportBassMidi();
   juce::String keyText() const;
   const juce::AudioBuffer<float>& getSample() const { return sample; }
   const std::array<Chop,16>& getChops() const { return chops; }

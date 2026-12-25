@@ -7,7 +7,7 @@ static const char* noteNames[] = {"Do","Do#","Re","Mib","Mi","Fa","Fa#","Sol","L
 class Editor final : public juce::AudioProcessorEditor, public juce::FileDragAndDropTarget, private juce::Timer {
 public:
   explicit Editor(SampleLabProcessor& p) : AudioProcessorEditor(&p), proc(p) {
-    setSize(760, 620);
+    setSize(820, 720);
     title.setText("BOOM BAP SAMPLE LAB", juce::dontSendNotification);
     title.setFont(juce::FontOptions(34.0f, juce::Font::bold));
     title.setColour(juce::Label::textColourId, juce::Colour(0xffffcf00));
@@ -43,6 +43,14 @@ public:
     analysis.setColour(juce::Label::textColourId, juce::Colours::white);
     analysis.setJustificationType(juce::Justification::centred);
     addAndMakeVisible(analysis);
+    suggestion.setColour(juce::Label::textColourId, juce::Colour(0xffffcf00));
+    suggestion.setJustificationType(juce::Justification::centred);
+    addAndMakeVisible(suggestion);
+    const char* sug[] = {"1 LOOP PULITO", "2 FLIP SOUL", "3 MICRO CHOP"};
+    for (int i=0;i<3;++i){ apply[i].setButtonText(sug[i]); apply[i].onClick=[this,i]{ proc.applySuggestion(i); refresh(); }; addAndMakeVisible(apply[i]); }
+    bassBtn.setButtonText("ESPORTA MIDI BASSO");
+    bassBtn.onClick=[this]{ status.setText(proc.exportBassMidi(), juce::dontSendNotification); };
+    addAndMakeVisible(bassBtn);
     pitchAttach = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(proc.apvts, "pitch", pitch);
     refresh(); startTimerHz(5);
   }
@@ -78,17 +86,19 @@ public:
     auto row=r.removeFromTop(44); load.setBounds(row.removeFromLeft(360).reduced(4)); loop.setBounds(row.reduced(4));
     pitchLabel.setBounds(r.removeFromTop(24)); pitch.setBounds(r.removeFromTop(36));
     analysis.setBounds(r.removeFromTop(52));
+    suggestion.setBounds(r.removeFromTop(58));
+    auto sg=r.removeFromTop(42); for(int i=0;i<3;++i) apply[i].setBounds(sg.removeFromLeft(sg.getWidth()/(3-i)).reduced(4));
     auto m=r.removeFromTop(42); for(int i=0;i<3;++i) mode[i].setBounds(m.removeFromLeft(m.getWidth()/(3-i)).reduced(4));
     auto grid=r.removeFromTop(176);
     for(int i=0;i<16;++i){ int col=i%4,row2=i/4; pads[i].setBounds(grid.getX()+col*grid.getWidth()/4, grid.getY()+row2*44, grid.getWidth()/4, 44); pads[i].setBounds(pads[i].getBounds().reduced(4)); }
-    exportBtn.setBounds(r.removeFromTop(46).reduced(80,4)); status.setBounds(r.removeFromTop(54));
+    auto ex=r.removeFromTop(46); exportBtn.setBounds(ex.removeFromLeft(500).reduced(4)); bassBtn.setBounds(ex.reduced(4)); status.setBounds(r.removeFromTop(54));
   }
 private:
-  void timerCallback() override { analysis.setText(proc.analysisText(), juce::dontSendNotification); }
+  void timerCallback() override { analysis.setText(proc.analysisText(), juce::dontSendNotification); suggestion.setText(proc.suggestionText(), juce::dontSendNotification); }
   void refresh(){ status.setText(proc.fileName.isEmpty()?"Carica un sample per iniziare":proc.fileName, juce::dontSendNotification); repaint(); }
   SampleLabProcessor& proc;
-  juce::Label title,info,pitchLabel,status,analysis;
-  juce::TextButton load,loop,mode[3],pads[16],exportBtn;
+  juce::Label title,info,pitchLabel,status,analysis,suggestion;
+  juce::TextButton load,loop,mode[3],pads[16],exportBtn,apply[3],bassBtn;
   juce::Slider pitch;
   std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> pitchAttach;
   std::unique_ptr<juce::FileChooser> chooser;
@@ -206,6 +216,31 @@ juce::String SampleLabProcessor::analysisText() const {
   return "Originale: "+juce::String(detectedRoot>=0?noteNames[detectedRoot]:"?")+(detectedMinor?" min":" mag")+
          "  ->  Ora: "+keyText()+"\nBPM stimato sample: "+juce::String(detectedBpm,1)+
          "  |  BPM Maschine: "+juce::String(hostBpm.load(),1)+"  |  Durata: "+juce::String(secs,1)+"s";
+}
+
+juce::String SampleLabProcessor::suggestionText() const {
+  if(sample.getNumSamples()<=0 || detectedRoot<0) return "Carica un sample: ti propongo 3 strade da ascoltare.";
+  auto keyAt=[&](int semis){ int r=((detectedRoot+semis)%12+12)%12; return juce::String(noteNames[r])+(detectedMinor?" min":" mag")+" basso "+noteNames[r]; };
+  return "1 LOOP PULITO: pitch -2 -> "+keyAt(-2)+" | 2 FLIP SOUL: pitch 0 -> "+keyAt(0)+"\n3 MICRO CHOP: pitch +2 -> "+keyAt(2)+" | Premi una proposta, ascolta PAD, poi esporta.";
+}
+void SampleLabProcessor::applySuggestion(int index){
+  int semis = index==0 ? -2 : (index==2 ? 2 : 0);
+  if(auto* p=apvts.getParameter("pitch")) p->setValueNotifyingHost((semis+12.0f)/24.0f);
+  makeChops(index==0?0:(index==1?1:2));
+}
+juce::String SampleLabProcessor::exportBassMidi(){
+  if(detectedRoot<0) return "Carica prima un sample";
+  int semis=(int)std::round(apvts.getRawParameterValue("pitch")->load());
+  int root=36+((detectedRoot+semis)%12+12)%12;
+  juce::MidiMessageSequence seq; int tpq=960;
+  auto add=[&](int note,double beat,double len,int vel){ seq.addEvent(juce::MidiMessage::noteOn(1,note,(juce::uint8)vel),beat*tpq); seq.addEvent(juce::MidiMessage::noteOff(1,note), (beat+len)*tpq); };
+  add(root,0,0.75,110); add(root,1.75,0.5,96); add(root+7,3.5,0.5,92); add(root,4,0.75,108); add(root+12,5.75,0.35,88); add(root+7,6.5,0.5,94); add(root,7.5,0.5,100);
+  seq.updateMatchedPairs();
+  juce::MidiFile mf; mf.setTicksPerQuarterNote(tpq); mf.addTrack(seq);
+  auto file=juce::File::getSpecialLocation(juce::File::userDesktopDirectory).getChildFile("BoomBap-Basso.mid");
+  juce::FileOutputStream os(file); if(!os.openedOk()) return "Non riesco a scrivere il MIDI sul Desktop";
+  mf.writeTo(os); file.revealToUser();
+  return "MIDI basso esportato sul Desktop: trascinalo nel pattern Maschine";
 }
 juce::String SampleLabProcessor::exportChops(){
   if(sample.getNumSamples()<=0) return "Carica prima un sample";
