@@ -1,0 +1,20 @@
+name: Build Mac plugin
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64
+          cmake --build build --config Release -j 4
+          mkdir -p dist
+          cp -R "build/BoomBapSampleLab_artefacts/Release/VST3/Boom Bap Sample Lab.vst3" dist/
+          cp -R "build/BoomBapSampleLab_artefacts/Release/AU/Boom Bap Sample Lab.component" dist/
+          codesign --force --deep --sign - "dist/Boom Bap Sample Lab.vst3" || true
+          codesign --force --deep --sign - "dist/Boom Bap Sample Lab.component" || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Boom-Bap-Sample-Lab-Mac
+          path: dist
