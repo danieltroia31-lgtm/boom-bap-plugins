@@ -35,6 +35,8 @@ public:
   bool loadFile(const juce::File& file);
   void toggleRecording();
   bool isRecording() const { return recording.load(); }
+  bool isMonitoringInput() const { return monitorInput.load(); }
+  void toggleMonitorInput() { monitorInput.store(!monitorInput.load()); }
   float getInputLevel() const { return inputLevel.load(); }
   double recordingSeconds() const;
   int getSelectedChop() const { return selectedChop; }
@@ -72,6 +74,7 @@ private:
   double detectedBpm = 0;
   juce::CriticalSection lock;
   std::atomic<bool> recording { false };
+  std::atomic<bool> monitorInput { true };
   std::atomic<float> inputLevel { 0.0f };
   juce::AudioBuffer<float> recordBuffer;
   int recordPos = 0;

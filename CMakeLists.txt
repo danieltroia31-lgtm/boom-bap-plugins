@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(BoomBapSampleLab VERSION 0.2.0)
+project(BoomBapSampleLab VERSION 0.3.0)
 include(FetchContent)
 FetchContent_Declare(JUCE GIT_REPOSITORY https://github.com/juce-framework/JUCE.git GIT_TAG 8.0.8 GIT_SHALLOW TRUE)
 FetchContent_MakeAvailable(JUCE)
@@ -10,11 +10,13 @@ juce_add_plugin(BoomBapSampleLab
   PLUGIN_CODE BbSl
   FORMATS AU VST3
   PRODUCT_NAME "Boom Bap Sample Lab"
-  IS_SYNTH TRUE
+  IS_SYNTH FALSE
   NEEDS_MIDI_INPUT TRUE
   NEEDS_MIDI_OUTPUT FALSE
   IS_MIDI_EFFECT FALSE
   EDITOR_WANTS_KEYBOARD_FOCUS FALSE
+  VST3_CATEGORIES Fx
+  AU_MAIN_TYPE kAudioUnitType_Effect
   COPY_PLUGIN_AFTER_BUILD FALSE)
 target_sources(BoomBapSampleLab PRIVATE Source/PluginProcessor.cpp)
 target_include_directories(BoomBapSampleLab PRIVATE ThirdParty)
