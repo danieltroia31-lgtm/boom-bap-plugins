@@ -33,6 +33,15 @@ public:
   void setStateInformation(const void*, int) override;
 
   bool loadFile(const juce::File& file);
+  void toggleRecording();
+  bool isRecording() const { return recording.load(); }
+  float getInputLevel() const { return inputLevel.load(); }
+  double recordingSeconds() const;
+  int getSelectedChop() const { return selectedChop; }
+  void selectChop(int index);
+  void changeSelectedChopPitch(float deltaSemitones);
+  float getChopPitch(int index) const { return (index>=0&&index<16)?chopPitch[(size_t)index]:0.0f; }
+  juce::String modeText() const;
   void makeChops(int mode); // 0 safe grid, 1 soul onsets, 2 micro
   void triggerChop(int index, float velocity = 1.0f);
   void toggleLoop();
@@ -62,5 +71,13 @@ private:
   bool detectedMinor = true;
   double detectedBpm = 0;
   juce::CriticalSection lock;
+  std::atomic<bool> recording { false };
+  std::atomic<float> inputLevel { 0.0f };
+  juce::AudioBuffer<float> recordBuffer;
+  int recordPos = 0;
+  int selectedChop = 0;
+  std::array<float,16> chopPitch {};
+  float totalSemitones(int chopIndex) const;
+  double speedFactor() const;
   JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(SampleLabProcessor)
 };
