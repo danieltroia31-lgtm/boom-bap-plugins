@@ -6,7 +6,7 @@
 
 struct Chop { int start = 0; int end = 0; };
 struct Voice {
-  bool active = false; int chop = -1; double pos = 0; double end = 0; float gain = 1.0f;
+  bool active = false; int chop = -1; double pos = 0; double end = 0; float gain = 1.0f; bool reverse = false;
   signalsmith::stretch::SignalsmithStretch<float> stretch;
 };
 
@@ -43,6 +43,23 @@ public:
   void selectChop(int index);
   void changeSelectedChopPitch(float deltaSemitones);
   float getChopPitch(int index) const { return (index>=0&&index<16)?chopPitch[(size_t)index]:0.0f; }
+  bool getChopReverse(int index) const { return (index>=0&&index<16)?chopReverse[(size_t)index]:false; }
+  void toggleSelectedChopReverse() { chopReverse[(size_t)selectedChop]=!chopReverse[(size_t)selectedChop]; }
+  float getChopLevel(int index) const { return (index>=0&&index<16)?chopLevel[(size_t)index]:1.0f; }
+  void setSelectedChopLevel(float v) { chopLevel[(size_t)selectedChop]=juce::jlimit(0.0f,1.5f,v); }
+  void setSelection(int start,int end);
+  int getSelectionStart() const { return selectionStart; }
+  int getSelectionEnd() const { return selectionEnd; }
+  void applySelectionToSelectedChop();
+  void playSelection();
+  void playFrom(int samplePos);
+  void stopLoop() { loopOn=false; }
+  bool isLoopOn() const { return loopOn; }
+  double getPlayPosition() const { return loopPos; }
+  float getInputLevelChannel(int ch) const { return ch==0?inputLevelL.load():inputLevelR.load(); }
+  int getInputChannels() const { return inputChannels.load(); }
+  double getDurationSeconds() const { return fileSampleRate>0?sample.getNumSamples()/fileSampleRate:0.0; }
+  double getDetectedBpm() const { return detectedBpm; }
   juce::String modeText() const;
   void makeChops(int mode); // 0 safe grid, 1 soul onsets, 2 micro
   void triggerChop(int index, float velocity = 1.0f);
@@ -80,6 +97,12 @@ private:
   int recordPos = 0;
   int selectedChop = 0;
   std::array<float,16> chopPitch {};
+  std::array<bool,16> chopReverse {};
+  std::array<float,16> chopLevel {1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1};
+  int selectionStart = 0; int selectionEnd = 0;
+  int loopStart = 0; int loopEnd = 0;
+  std::atomic<float> inputLevelL {0.0f}; std::atomic<float> inputLevelR {0.0f};
+  std::atomic<int> inputChannels {0};
   float totalSemitones(int chopIndex) const;
   double speedFactor() const;
   JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(SampleLabProcessor)

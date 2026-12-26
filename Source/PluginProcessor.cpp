@@ -4,176 +4,190 @@
 
 static const char* noteNames[] = {"Do","Do#","Re","Mib","Mi","Fa","Fa#","Sol","Lab","La","Sib","Si"};
 
+static juce::Colour padColour(int i){
+  static const juce::uint32 cols[16]={0xffe63946,0xffffcf00,0xff00c2ff,0xff7bff62,0xffff7b00,0xffc77dff,0xff00e5a0,0xffff4d8d,
+                                      0xfff4d35e,0xff4cc9f0,0xff90e05a,0xffff9770,0xffb8f135,0xff64dfdf,0xffffd166,0xffe0aaff};
+  return juce::Colour(cols[i&15]);
+}
 class Editor final : public juce::AudioProcessorEditor, public juce::FileDragAndDropTarget, private juce::Timer {
 public:
   explicit Editor(SampleLabProcessor& p) : AudioProcessorEditor(&p), proc(p) {
-    setResizable(true, true);
-    setResizeLimits(760, 700, 1100, 900);
-    setSize(820, 740);
-    title.setText("BOOM BAP SAMPLE LAB", juce::dontSendNotification);
-    title.setFont(juce::FontOptions(28.0f, juce::Font::bold));
-    title.setColour(juce::Label::textColourId, juce::Colour(0xffffcf00));
-    addAndMakeVisible(title);
-    info.setText("V3 EFFETTO FX - Sound con sorgente BlackHole, poi REC. Pitch / repitch / sync BPM, 16 chop", juce::dontSendNotification);
-    info.setColour(juce::Label::textColourId, juce::Colours::white);
-    addAndMakeVisible(info);
-    load.setButtonText("CARICA SAMPLE MP3/WAV");
-    load.onClick = [this] {
-      chooser = std::make_unique<juce::FileChooser>("Scegli sample", juce::File::getSpecialLocation(juce::File::userHomeDirectory), "*.mp3;*.wav;*.aif;*.aiff;*.m4a");
-      chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
-        [this](const juce::FileChooser& fc){ auto f=fc.getResult(); if(f.existsAsFile()){ proc.loadFile(f); refresh(); }});
-    };
-    addAndMakeVisible(load);
-    loop.setButtonText("PLAY / STOP LOOP");
-    loop.onClick = [this]{ proc.toggleLoop(); };
-    addAndMakeVisible(loop);
-    rec.setButtonText("REC da BlackHole");
-    rec.onClick = [this]{ proc.toggleRecording(); refresh(); };
-    addAndMakeVisible(rec);
-    monitor.setButtonText("MONITOR IN ON");
-    monitor.onClick = [this]{ proc.toggleMonitorInput(); refresh(); };
-    addAndMakeVisible(monitor);
-    const char* modeNames[] = {"PITCH semitoni", "REPITCH vinile", "SYNC BPM Maschine"};
-    for (int i=0;i<3;++i){ playMode[i].setButtonText(modeNames[i]); playMode[i].setClickingTogglesState(true);
-      playMode[i].onClick=[this,i]{ if(auto* pr=proc.apvts.getParameter("mode")) pr->setValueNotifyingHost(i/2.0f); refresh(); };
-      addAndMakeVisible(playMode[i]); }
-    fine.setSliderStyle(juce::Slider::LinearHorizontal);
-    fine.setTextBoxStyle(juce::Slider::TextBoxRight, false, 70, 24);
-    addAndMakeVisible(fine);
-    fineLabel.setText("PITCH FINE (cents)", juce::dontSendNotification);
-    fineLabel.setColour(juce::Label::textColourId, juce::Colours::white);
-    addAndMakeVisible(fineLabel);
-    chopMinus.setButtonText("CHOP -1 semitono");
-    chopMinus.onClick=[this]{ proc.changeSelectedChopPitch(-1.0f); refresh(); };
-    addAndMakeVisible(chopMinus);
-    chopPlus.setButtonText("CHOP +1 semitono");
-    chopPlus.onClick=[this]{ proc.changeSelectedChopPitch(1.0f); refresh(); };
-    addAndMakeVisible(chopPlus);
-    chopLabel.setColour(juce::Label::textColourId, juce::Colour(0xffffcf00));
-    chopLabel.setJustificationType(juce::Justification::centred);
-    addAndMakeVisible(chopLabel);
-    pitch.setSliderStyle(juce::Slider::LinearHorizontal);
-    pitch.setTextBoxStyle(juce::Slider::TextBoxRight, false, 70, 24);
-    addAndMakeVisible(pitch);
-    pitchLabel.setText("PITCH semitoni (durata uguale)", juce::dontSendNotification);
-    pitchLabel.setColour(juce::Label::textColourId, juce::Colours::white);
-    addAndMakeVisible(pitchLabel);
-    const char* modes[] = {"CHOP SICURI", "CHOP SOUL", "CHOP MICRO"};
-    for (int i=0;i<3;++i){ mode[i].setButtonText(modes[i]); mode[i].onClick=[this,i]{ proc.makeChops(i); refresh(); }; addAndMakeVisible(mode[i]); }
-    for (int i=0;i<16;++i){ pads[i].setButtonText("PAD " + juce::String(i+1)); pads[i].onClick=[this,i]{ proc.selectChop(i); proc.triggerChop(i); refresh(); }; addAndMakeVisible(pads[i]); }
-    exportBtn.setButtonText("ESPORTA 16 CHOP WAV PER I PAD MK2");
-    exportBtn.onClick=[this]{ status.setText(proc.exportChops(), juce::dontSendNotification); };
-    addAndMakeVisible(exportBtn);
-    status.setColour(juce::Label::textColourId, juce::Colour(0xff00c2ff));
-    status.setJustificationType(juce::Justification::centred);
-    addAndMakeVisible(status);
-    analysis.setColour(juce::Label::textColourId, juce::Colours::white);
-    analysis.setJustificationType(juce::Justification::centred);
-    addAndMakeVisible(analysis);
-    suggestion.setColour(juce::Label::textColourId, juce::Colour(0xffffcf00));
-    suggestion.setJustificationType(juce::Justification::centred);
-    addAndMakeVisible(suggestion);
-    const char* sug[] = {"1 LOOP PULITO", "2 FLIP SOUL", "3 MICRO CHOP"};
-    for (int i=0;i<3;++i){ apply[i].setButtonText(sug[i]); apply[i].onClick=[this,i]{ proc.applySuggestion(i); refresh(); }; addAndMakeVisible(apply[i]); }
-    bassBtn.setButtonText("ESPORTA MIDI BASSO");
-    bassBtn.onClick=[this]{ status.setText(proc.exportBassMidi(), juce::dontSendNotification); };
-    addAndMakeVisible(bassBtn);
-    pitchAttach = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(proc.apvts, "pitch", pitch);
-    fineAttach = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(proc.apvts, "fine", fine);
-    refresh(); startTimerHz(5);
+    setResizable(true,true); setResizeLimits(820,620,1200,900); setSize(900,700);
+    auto setupLabel=[this](juce::Label& l,juce::Colour c,float size,bool bold=false){
+      l.setColour(juce::Label::textColourId,c); l.setFont(juce::FontOptions(size,bold?juce::Font::bold:juce::Font::plain));
+      l.setJustificationType(juce::Justification::centredLeft); addAndMakeVisible(l); };
+    title.setText("BOOM BAP SAMPLE LAB  V4",juce::dontSendNotification); setupLabel(title,juce::Colour(0xffffcf00),30,true);
+    info.setText("Campiona in Maschine, trascina qui il WAV e flippa sui 16 pad MK2",juce::dontSendNotification); setupLabel(info,juce::Colour(0xfff5f0e6),15,true);
+    setupLabel(chips,juce::Colours::white,15,true); chips.setJustificationType(juce::Justification::centred);
+    setupLabel(status,juce::Colour(0xff00c2ff),14,true); status.setJustificationType(juce::Justification::centred);
+    setupLabel(suggestion,juce::Colour(0xffffcf00),13); suggestion.setJustificationType(juce::Justification::centred);
+    setupLabel(chopLabel,juce::Colour(0xffffcf00),15,true); chopLabel.setJustificationType(juce::Justification::centred);
+    setupLabel(pitchLabel,juce::Colours::white,14,true); pitchLabel.setText("KEY  semitoni (durata uguale)",juce::dontSendNotification);
+    setupLabel(fineLabel,juce::Colours::white,14,true); fineLabel.setText("KEY FINE  cents",juce::dontSendNotification);
+    setupLabel(levelLabel,juce::Colours::white,14,true); levelLabel.setText("Livello pad",juce::dontSendNotification);
+    auto btn=[this](juce::TextButton& b,const juce::String& t){ b.setButtonText(t); b.setColour(juce::TextButton::buttonColourId,juce::Colour(0xff263238));
+      b.setColour(juce::TextButton::textColourOffId,juce::Colours::white); addAndMakeVisible(b); };
+    btn(load,"CARICA WAV / MP3"); load.onClick=[this]{ chooser=std::make_unique<juce::FileChooser>("Scegli sample da Maschine",juce::File::getSpecialLocation(juce::File::userHomeDirectory),"*.wav;*.mp3;*.aif;*.aiff;*.m4a");
+      chooser->launchAsync(juce::FileBrowserComponent::openMode|juce::FileBrowserComponent::canSelectFiles,[this](const juce::FileChooser& fc){auto f=fc.getResult(); if(f.existsAsFile()){ if(proc.loadFile(f)) resetView(); refresh(); }}); };
+    btn(loop,"PLAY / STOP"); loop.onClick=[this]{ proc.toggleLoop(); refresh(); };
+    btn(playSel,"PLAY SELEZIONE"); playSel.onClick=[this]{ proc.playSelection(); refresh(); };
+    btn(zoomOut,"ZOOM -"); zoomOut.onClick=[this]{ zoom(1.6); };
+    btn(zoomIn,"ZOOM +"); zoomIn.onClick=[this]{ zoom(0.62); };
+    btn(zoomFit,"TUTTO"); zoomFit.onClick=[this]{ resetView(); repaint(); };
+    const char* sug[]={"FIND: LOOP PULITO","FLIP SOUL","MICRO CHOP"};
+    for(int i=0;i<3;++i){ btn(apply[i],sug[i]); apply[i].onClick=[this,i]{ proc.applySuggestion(i); if(i==1) proc.triggerChop(proc.getSelectedChop()); else proc.playSelection(); refresh(); }; }
+    const char* modes[]={"SLICE GRIGLIA","SLICE ONSET","SLICE MICRO"};
+    for(int i=0;i<3;++i){ btn(mode[i],modes[i]); mode[i].onClick=[this,i]{ proc.makeChops(i); refresh(); }; }
+    const char* pm[]={"KEY / PITCH","REPITCH VINILE","SYNC BPM MASCHINE"};
+    for(int i=0;i<3;++i){ btn(playMode[i],pm[i]); playMode[i].setClickingTogglesState(true);
+      playMode[i].setColour(juce::TextButton::buttonOnColourId,juce::Colour(0xffe63946));
+      playMode[i].onClick=[this,i]{ if(auto* pr=proc.apvts.getParameter("mode")) pr->setValueNotifyingHost(i/2.0f); refresh(); }; }
+    for(auto* sl:{&pitch,&fine,&padLevel}){ sl->setSliderStyle(juce::Slider::LinearHorizontal); sl->setTextBoxStyle(juce::Slider::TextBoxRight,false,64,24); addAndMakeVisible(*sl); }
+    padLevel.setRange(0.0,1.5,0.01); padLevel.setValue(1.0,juce::dontSendNotification);
+    padLevel.onValueChange=[this]{ proc.setSelectedChopLevel((float)padLevel.getValue()); };
+    btn(chopMinus,"PAD PITCH -1"); chopMinus.onClick=[this]{ proc.changeSelectedChopPitch(-1.0f); refresh(); };
+    btn(chopPlus,"PAD PITCH +1"); chopPlus.onClick=[this]{ proc.changeSelectedChopPitch(1.0f); refresh(); };
+    btn(reverseBtn,"REVERSE PAD"); reverseBtn.setClickingTogglesState(true); reverseBtn.setColour(juce::TextButton::buttonOnColourId,juce::Colour(0xff7b2cbf));
+    reverseBtn.onClick=[this]{ proc.toggleSelectedChopReverse(); proc.triggerChop(proc.getSelectedChop()); refresh(); };
+    btn(useSel,"SELEZIONE -> PAD"); useSel.onClick=[this]{ proc.applySelectionToSelectedChop(); proc.triggerChop(proc.getSelectedChop()); refresh(); };
+    for(int i=0;i<16;++i){ btn(pads[i],"PAD "+juce::String(i+1)); pads[i].setClickingTogglesState(true);
+      pads[i].setColour(juce::TextButton::buttonColourId,padColour(i).withAlpha(0.72f));
+      pads[i].setColour(juce::TextButton::buttonOnColourId,padColour(i));
+      pads[i].setColour(juce::TextButton::textColourOffId,juce::Colours::black);
+      pads[i].setColour(juce::TextButton::textColourOnId,juce::Colours::black);
+      pads[i].onClick=[this,i]{ proc.selectChop(i); proc.triggerChop(i); syncPadControls(); refresh(); }; }
+    btn(exportBtn,"ESPORTA 16 WAV PER MK2"); exportBtn.onClick=[this]{ status.setText(proc.exportChops(),juce::dontSendNotification); };
+    btn(bassBtn,"MIDI BASSO"); bassBtn.onClick=[this]{ status.setText(proc.exportBassMidi(),juce::dontSendNotification); };
+    btn(rec,"REC ingresso"); rec.onClick=[this]{ proc.toggleRecording(); refresh(); };
+    btn(monitor,"MONITOR ON"); monitor.onClick=[this]{ proc.toggleMonitorInput(); refresh(); };
+    pitchAttach=std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(proc.apvts,"pitch",pitch);
+    fineAttach=std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(proc.apvts,"fine",fine);
+    refresh(); startTimerHz(12);
   }
   bool isInterestedInFileDrag(const juce::StringArray&) override { return true; }
-  void filesDropped(const juce::StringArray& files, int, int) override {
-    if (!files.isEmpty()) { proc.loadFile(juce::File(files[0])); refresh(); }
-  }
+  void fileDragEnter(const juce::StringArray&,int,int) override { dragOver=true; repaint(); }
+  void fileDragExit(const juce::StringArray&) override { dragOver=false; repaint(); }
+  void filesDropped(const juce::StringArray& files,int,int) override { dragOver=false; if(!files.isEmpty()&&proc.loadFile(juce::File(files[0]))) resetView(); refresh(); }
   void paint(juce::Graphics& g) override {
-    g.fillAll(juce::Colour(0xff151515));
-    g.setColour(juce::Colour(0xffe63946)); g.fillRect(0,0,getWidth(),8);
-    g.setColour(juce::Colours::white); g.drawRect(getLocalBounds(),3);
-    auto wave = waveRect;
-    g.setColour(juce::Colour(0xff222222)); g.fillRect(wave);
-    const auto& s = proc.getSample();
-    if (s.getNumSamples()>0) {
-      g.setColour(juce::Colour(0xffffcf00));
-      for(int x=0;x<wave.getWidth();++x){
-        int start=(int)((double)x/wave.getWidth()*s.getNumSamples());
-        int len=juce::jmax(1,s.getNumSamples()/wave.getWidth());
-        float peak=0; for(int ch=0;ch<s.getNumChannels();++ch) peak=juce::jmax(peak,s.getMagnitude(ch,start,juce::jmin(len,s.getNumSamples()-start)));
-        int h=juce::jmax(2,(int)(peak*wave.getHeight()));
-        g.drawVerticalLine(wave.getX()+x, wave.getCentreY()-h/2, wave.getCentreY()+h/2);
+    g.fillAll(juce::Colour(0xff111111));
+    g.setColour(juce::Colour(0xffe63946)); g.fillRect(0,0,getWidth(),7);
+    g.setColour(juce::Colour(0xffffcf00)); g.fillRect(0,7,getWidth(),3);
+    auto wave=waveRect;
+    g.setColour(dragOver?juce::Colour(0xff2a3d2a):juce::Colour(0xff1d1d1d)); g.fillRoundedRectangle(wave.toFloat(),8.0f);
+    const auto& s=proc.getSample(); int total=s.getNumSamples();
+    if(total>0){
+      int v0=(int)(viewStart*total), v1=juce::jmax(v0+1,(int)(viewEnd*total));
+      auto xFor=[&](int pos){ return wave.getX()+(int)((double)(pos-v0)/(v1-v0)*wave.getWidth()); };
+      for(int i=0;i<16;++i){ auto c=proc.getChops()[(size_t)i]; int x0=xFor(c.start),x1=xFor(c.end);
+        g.setColour(padColour(i).withAlpha(i==proc.getSelectedChop()?0.34f:0.16f));
+        g.fillRect(juce::jmax(wave.getX(),x0),wave.getY(),juce::jmin(wave.getRight(),x1)-juce::jmax(wave.getX(),x0),wave.getHeight());
+        g.setColour(padColour(i)); if(x0>=wave.getX()&&x0<wave.getRight()) g.drawVerticalLine(x0,(float)wave.getY(),(float)wave.getBottom());
+        if(x1-x0>34&&x0>=wave.getX()) g.drawText(juce::String(i+1),x0+3,wave.getY()+3,28,18,juce::Justification::centredLeft);
       }
-      g.setColour(juce::Colour(0xff00c2ff));
-      for(auto& c: proc.getChops()){ int x=wave.getX()+(int)((double)c.start/s.getNumSamples()*wave.getWidth()); g.drawVerticalLine(x,wave.getY(),wave.getBottom()); }
+      int sel0=xFor(proc.getSelectionStart()),sel1=xFor(proc.getSelectionEnd());
+      g.setColour(juce::Colours::white.withAlpha(0.20f)); g.fillRect(sel0,wave.getY(),juce::jmax(1,sel1-sel0),wave.getHeight());
+      g.setColour(juce::Colours::white); g.drawVerticalLine(sel0,(float)wave.getY(),(float)wave.getBottom()); g.drawVerticalLine(sel1,(float)wave.getY(),(float)wave.getBottom());
+      g.setColour(juce::Colour(0xfff5f0e6));
+      for(int x=0;x<wave.getWidth();++x){ int start=v0+(int)((double)x/wave.getWidth()*(v1-v0)); int len=juce::jmax(1,(v1-v0)/wave.getWidth());
+        float peak=0; for(int ch=0;ch<s.getNumChannels();++ch) peak=juce::jmax(peak,s.getMagnitude(ch,start,juce::jmin(len,total-start)));
+        int h=juce::jmax(2,(int)(peak*(wave.getHeight()-24))); g.drawVerticalLine(wave.getX()+x,(float)(wave.getCentreY()-h/2),(float)(wave.getCentreY()+h/2)); }
+      if(proc.isLoopOn()){ int px=xFor((int)proc.getPlayPosition()); g.setColour(juce::Colour(0xffe63946)); g.drawVerticalLine(px,(float)wave.getY(),(float)wave.getBottom()); }
+      g.setColour(juce::Colours::white.withAlpha(0.75f));
+      g.drawText("Click: play da li   |   Trascina: seleziona regione   |   Rotella: zoom",wave.removeFromBottom(20),juce::Justification::centred);
     } else {
-      g.setColour(juce::Colours::white); g.drawText("TRASCINA QUI IL SAMPLE oppure premi REC da BlackHole", wave, juce::Justification::centred);
+      g.setColour(juce::Colour(0xffffcf00)); g.setFont(juce::FontOptions(26.0f,juce::Font::bold));
+      g.drawText("TRASCINA QUI IL WAV REGISTRATO IN MASCHINE",wave.withHeight(44).withY(wave.getCentreY()-44),juce::Justification::centred);
+      g.setColour(juce::Colours::white); g.setFont(juce::FontOptions(16.0f));
+      g.drawText("WAV / MP3 / AIFF  -  poi FIND o FLIP, pitch, sync BPM e 16 pad",wave.withHeight(30).withY(wave.getCentreY()),juce::Justification::centred);
     }
-    auto meter = meterRect;
-    g.setColour(juce::Colour(0xff333333)); g.fillRect(meter);
-    float lvl = juce::jlimit(0.0f, 1.0f, proc.getInputLevel());
-    g.setColour(proc.isRecording() ? juce::Colours::red : juce::Colour(0xff00c2ff));
-    g.fillRect(meter.withWidth((int)(meter.getWidth()*lvl)));
-    g.setColour(juce::Colours::white);
-    g.drawText(proc.isRecording() ? ("REC " + juce::String(proc.recordingSeconds(),1) + "s - premi STOP per analizzare") : "Livello ingresso BlackHole",
-               meter, juce::Justification::centred);
+    g.setColour(dragOver?juce::Colour(0xff7bff62):juce::Colour(0xffffcf00)); g.drawRoundedRectangle(wave.toFloat(),8.0f,2.5f);
+    // input diagnosis meter L/R
+    auto m=meterRect; g.setColour(juce::Colour(0xff262626)); g.fillRoundedRectangle(m.toFloat(),4.0f);
+    int half=m.getWidth()/2;
+    for(int ch=0;ch<2;++ch){ float lvl=juce::jlimit(0.0f,1.0f,proc.getInputLevelChannel(ch));
+      g.setColour(proc.isRecording()?juce::Colours::red:juce::Colour(0xff00c2ff));
+      g.fillRect(m.getX()+ch*half,m.getY(),(int)(half*lvl),m.getHeight()); }
+    g.setColour(juce::Colours::white); g.setFont(juce::FontOptions(12.0f));
+    g.drawText(proc.isRecording()?("REC "+juce::String(proc.recordingSeconds(),1)+"s"):("Ingresso secondario: "+juce::String(proc.getInputChannels())+" canali  L | R"),m,juce::Justification::centred);
   }
   void resized() override {
-    auto r=getLocalBounds().reduced(16);
-    title.setBounds(r.removeFromTop(34));
-    info.setBounds(r.removeFromTop(20));
-    waveRect=r.removeFromTop(58);
-    meterRect=r.removeFromTop(18);
+    auto r=getLocalBounds().reduced(14); r.removeFromTop(4);
+    auto head=r.removeFromTop(52); title.setBounds(head.removeFromTop(32)); info.setBounds(head);
+    chips.setBounds(r.removeFromTop(24));
+    waveRect=r.removeFromTop(juce::jmax(150,r.getHeight()/4));
     auto row=r.removeFromTop(38);
-    int quarter=row.getWidth()/4;
-    load.setBounds(row.removeFromLeft(quarter).reduced(3));
-    rec.setBounds(row.removeFromLeft(quarter).reduced(3));
-    monitor.setBounds(row.removeFromLeft(quarter).reduced(3));
-    loop.setBounds(row.reduced(3));
-    auto pm=r.removeFromTop(34); for(int i=0;i<3;++i) playMode[i].setBounds(pm.removeFromLeft(pm.getWidth()/(3-i)).reduced(3));
-    pitchLabel.setBounds(r.removeFromTop(18)); pitch.setBounds(r.removeFromTop(28));
-    fineLabel.setBounds(r.removeFromTop(18)); fine.setBounds(r.removeFromTop(28));
-    analysis.setBounds(r.removeFromTop(42));
-    suggestion.setBounds(r.removeFromTop(40));
-    auto sg=r.removeFromTop(34); for(int i=0;i<3;++i) apply[i].setBounds(sg.removeFromLeft(sg.getWidth()/(3-i)).reduced(3));
-    auto m=r.removeFromTop(34); for(int i=0;i<3;++i) mode[i].setBounds(m.removeFromLeft(m.getWidth()/(3-i)).reduced(3));
-    auto cp=r.removeFromTop(34);
-    chopMinus.setBounds(cp.removeFromLeft(cp.getWidth()/4).reduced(3));
-    chopPlus.setBounds(cp.removeFromRight(cp.getWidth()/3).reduced(3));
-    chopLabel.setBounds(cp.reduced(3));
-    auto ex=r.removeFromBottom(38);
-    status.setBounds(r.removeFromBottom(28));
-    auto grid=r;
-    int cellW=grid.getWidth()/4;
-    int cellH=juce::jmax(28, grid.getHeight()/4);
-    for(int i=0;i<16;++i){
-      int col=i%4,row2=i/4;
-      pads[i].setBounds(grid.getX()+col*cellW, grid.getY()+row2*cellH, cellW, cellH);
-      pads[i].setBounds(pads[i].getBounds().reduced(3));
-    }
-    exportBtn.setBounds(ex.removeFromLeft(ex.getWidth()*2/3).reduced(3));
-    bassBtn.setBounds(ex.reduced(3));
+    load.setBounds(row.removeFromLeft(170).reduced(3)); loop.setBounds(row.removeFromLeft(130).reduced(3));
+    playSel.setBounds(row.removeFromLeft(150).reduced(3)); useSel.setBounds(row.removeFromLeft(160).reduced(3));
+    zoomOut.setBounds(row.removeFromLeft(82).reduced(3)); zoomIn.setBounds(row.removeFromLeft(82).reduced(3)); zoomFit.setBounds(row.reduced(3));
+    auto sug=r.removeFromTop(38); for(int i=0;i<3;++i) apply[i].setBounds(sug.removeFromLeft(sug.getWidth()/(3-i)).reduced(3));
+    auto sl=r.removeFromTop(36); for(int i=0;i<3;++i) mode[i].setBounds(sl.removeFromLeft(sl.getWidth()/(3-i)).reduced(3));
+    auto pm=r.removeFromTop(38); for(int i=0;i<3;++i) playMode[i].setBounds(pm.removeFromLeft(pm.getWidth()/(3-i)).reduced(3));
+    auto sliders=r.removeFromTop(58); auto left=sliders.removeFromLeft(sliders.getWidth()/2);
+    pitchLabel.setBounds(left.removeFromTop(20)); pitch.setBounds(left);
+    fineLabel.setBounds(sliders.removeFromTop(20)); fine.setBounds(sliders);
+    suggestion.setBounds(r.removeFromTop(30));
+    auto padEdit=r.removeFromTop(38);
+    chopLabel.setBounds(padEdit.removeFromLeft(230).reduced(3));
+    chopMinus.setBounds(padEdit.removeFromLeft(130).reduced(3)); chopPlus.setBounds(padEdit.removeFromLeft(130).reduced(3));
+    reverseBtn.setBounds(padEdit.removeFromLeft(140).reduced(3));
+    levelLabel.setBounds(padEdit.removeFromLeft(82)); padLevel.setBounds(padEdit.reduced(3));
+    auto bottom=r.removeFromBottom(72);
+    status.setBounds(bottom.removeFromTop(24));
+    auto ex=bottom.removeFromTop(38); exportBtn.setBounds(ex.removeFromLeft(ex.getWidth()*2/3).reduced(3)); bassBtn.setBounds(ex.reduced(3));
+    meterRect=r.removeFromBottom(22);
+    auto recRow=r.removeFromBottom(30); rec.setBounds(recRow.removeFromLeft(150).reduced(3)); monitor.setBounds(recRow.removeFromLeft(140).reduced(3));
+    auto grid=r; int cw=grid.getWidth()/4, chh=juce::jmax(30,grid.getHeight()/4);
+    for(int i=0;i<16;++i) pads[i].setBounds(juce::Rectangle<int>(grid.getX()+(i%4)*cw,grid.getY()+(i/4)*chh,cw,chh).reduced(3));
+  }
+  void mouseDown(const juce::MouseEvent& e) override {
+    if(!waveRect.contains(e.getPosition())||proc.getSample().getNumSamples()<=0) return;
+    dragStartX=e.x; draggingWave=true; moved=false;
+  }
+  void mouseDrag(const juce::MouseEvent& e) override {
+    if(!draggingWave) return;
+    if(std::abs(e.x-dragStartX)>5) moved=true;
+    if(moved){ proc.setSelection(xToSample(dragStartX),xToSample(e.x)); repaint(); }
+  }
+  void mouseUp(const juce::MouseEvent& e) override {
+    if(!draggingWave) return; draggingWave=false;
+    if(!moved){ int pos=xToSample(e.x); proc.setSelection(pos,juce::jmin(proc.getSample().getNumSamples(),pos+1)); proc.playFrom(pos); }
+    else proc.playSelection();
+    refresh();
+  }
+  void mouseWheelMove(const juce::MouseEvent& e,const juce::MouseWheelDetails& w) override {
+    if(waveRect.contains(e.getPosition())) zoom(w.deltaY>0?0.8:1.25);
   }
 private:
+  int xToSample(int x) const { int total=proc.getSample().getNumSamples(); double f=juce::jlimit(0.0,1.0,(double)(x-waveRect.getX())/juce::jmax(1,waveRect.getWidth()));
+    return (int)((viewStart+f*(viewEnd-viewStart))*total); }
+  void resetView(){ viewStart=0.0; viewEnd=1.0; }
+  void zoom(double factor){ double c=(viewStart+viewEnd)/2.0, half=juce::jlimit(0.01,0.5,(viewEnd-viewStart)/2.0*factor);
+    viewStart=juce::jmax(0.0,c-half); viewEnd=juce::jmin(1.0,c+half); repaint(); }
+  void syncPadControls(){ padLevel.setValue(proc.getChopLevel(proc.getSelectedChop()),juce::dontSendNotification);
+    reverseBtn.setToggleState(proc.getChopReverse(proc.getSelectedChop()),juce::dontSendNotification); }
   void timerCallback() override {
-      analysis.setText(proc.analysisText(), juce::dontSendNotification);
-      suggestion.setText(proc.suggestionText(), juce::dontSendNotification);
-      rec.setButtonText(proc.isRecording() ? "STOP e analizza" : "REC da BlackHole");
-      monitor.setButtonText(proc.isMonitoringInput() ? "MONITOR IN ON" : "MONITOR IN OFF");
-      int m=(int)std::round(proc.apvts.getRawParameterValue("mode")->load());
-      for(int i=0;i<3;++i) playMode[i].setToggleState(i==m, juce::dontSendNotification);
-      int sel=proc.getSelectedChop();
-      chopLabel.setText("Chop selezionato: PAD "+juce::String(sel+1)+"  pitch extra "+juce::String(proc.getChopPitch(sel),0)+" semitoni", juce::dontSendNotification);
-      for(int i=0;i<16;++i){ float cp2=proc.getChopPitch(i);
-        pads[i].setButtonText("PAD "+juce::String(i+1)+(cp2!=0.0f ? juce::String(" (")+(cp2>0?"+":"")+juce::String(cp2,0)+")" : juce::String())); }
-      repaint();
-    }
-  void refresh(){ status.setText(proc.fileName.isEmpty()?"Carica un sample per iniziare":proc.fileName, juce::dontSendNotification); repaint(); }
+    chips.setText(proc.analysisText().replaceCharacter('\n',' '),juce::dontSendNotification);
+    suggestion.setText(proc.suggestionText().replaceCharacter('\n',' '),juce::dontSendNotification);
+    rec.setButtonText(proc.isRecording()?"STOP e analizza":"REC ingresso");
+    monitor.setButtonText(proc.isMonitoringInput()?"MONITOR ON":"MONITOR OFF");
+    int m=(int)std::round(proc.apvts.getRawParameterValue("mode")->load());
+    for(int i=0;i<3;++i) playMode[i].setToggleState(i==m,juce::dontSendNotification);
+    int sel=proc.getSelectedChop();
+    chopLabel.setText("PAD "+juce::String(sel+1)+"  pitch "+juce::String(proc.getChopPitch(sel),0)+(proc.getChopReverse(sel)?"  REV":""),juce::dontSendNotification);
+    for(int i=0;i<16;++i){ pads[i].setToggleState(i==sel,juce::dontSendNotification);
+      float cp=proc.getChopPitch(i);
+      pads[i].setButtonText("PAD "+juce::String(i+1)+(cp!=0.0f?juce::String(" ")+(cp>0?"+":"")+juce::String(cp,0):juce::String())+(proc.getChopReverse(i)?" R":"")); }
+    repaint();
+  }
+  void refresh(){ status.setText(proc.fileName.isEmpty()?"Trascina un WAV da Maschine per iniziare":proc.fileName,juce::dontSendNotification); syncPadControls(); repaint(); }
   SampleLabProcessor& proc;
-  juce::Label title,info,pitchLabel,fineLabel,chopLabel,status,analysis,suggestion;
-  juce::TextButton load,loop,rec,monitor,playMode[3],mode[3],pads[16],exportBtn,apply[3],bassBtn,chopMinus,chopPlus;
-  juce::Slider pitch,fine;
+  juce::Label title,info,chips,status,suggestion,chopLabel,pitchLabel,fineLabel,levelLabel;
+  juce::TextButton load,loop,playSel,useSel,zoomOut,zoomIn,zoomFit,apply[3],mode[3],playMode[3],pads[16],exportBtn,bassBtn,rec,monitor,chopMinus,chopPlus,reverseBtn;
+  juce::Slider pitch,fine,padLevel;
   std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> pitchAttach,fineAttach;
   std::unique_ptr<juce::FileChooser> chooser;
-  juce::Rectangle<int> waveRect, meterRect;
+  juce::Rectangle<int> waveRect,meterRect;
+  double viewStart=0.0,viewEnd=1.0; bool dragOver=false,draggingWave=false,moved=false; int dragStartX=0;
 };
 
 SampleLabProcessor::SampleLabProcessor()
@@ -220,6 +234,25 @@ void SampleLabProcessor::selectChop(int index){ if(index>=0&&index<16) selectedC
 void SampleLabProcessor::changeSelectedChopPitch(float d){
   chopPitch[(size_t)selectedChop]=juce::jlimit(-12.0f,12.0f,chopPitch[(size_t)selectedChop]+d);
 }
+void SampleLabProcessor::setSelection(int start,int end){
+  int total=sample.getNumSamples(); if(total<=0) return;
+  selectionStart=juce::jlimit(0,total-1,juce::jmin(start,end));
+  selectionEnd=juce::jlimit(selectionStart+1,total,juce::jmax(start,end));
+}
+void SampleLabProcessor::applySelectionToSelectedChop(){
+  if(selectionEnd>selectionStart) chops[(size_t)selectedChop]={selectionStart,selectionEnd};
+}
+void SampleLabProcessor::playSelection(){
+  if(sample.getNumSamples()<=0) return;
+  loopStart=selectionStart; loopEnd=selectionEnd>selectionStart?selectionEnd:sample.getNumSamples();
+  loopPos=loopStart; loopOn=true; loopStretch.reset(); loopStretch.setTransposeSemitones(totalSemitones(-1));
+}
+void SampleLabProcessor::playFrom(int samplePos){
+  if(sample.getNumSamples()<=0) return;
+  loopStart=0; loopEnd=sample.getNumSamples();
+  loopPos=juce::jlimit(0,sample.getNumSamples()-1,samplePos);
+  loopOn=true; loopStretch.reset(); loopStretch.setTransposeSemitones(totalSemitones(-1));
+}
 double SampleLabProcessor::recordingSeconds() const {
   return hostSampleRate>0 ? recordPos/hostSampleRate : 0.0;
 }
@@ -240,7 +273,7 @@ void SampleLabProcessor::toggleRecording(){
   sample.setSize(2,len);
   for(int ch=0;ch<2;++ch) sample.copyFrom(ch,0,recordBuffer,ch,first,len);
   fileSampleRate=hostSampleRate; fileName="Registrazione BlackHole";
-  for(auto& cp:chopPitch) cp=0.0f;
+  for(auto& cp:chopPitch) cp=0.0f; for(auto& r:chopReverse) r=false; for(auto& l:chopLevel) l=1.0f; selectionStart=0; selectionEnd=sample.getNumSamples(); loopStart=0; loopEnd=sample.getNumSamples();
   analyse(); makeChops(1);
 }
 bool SampleLabProcessor::loadFile(const juce::File& file){
@@ -250,7 +283,7 @@ bool SampleLabProcessor::loadFile(const juce::File& file){
   juce::AudioBuffer<float> buf((int)reader->numChannels,(int)reader->lengthInSamples);
   reader->read(&buf,0,(int)reader->lengthInSamples,0,true,true);
   const juce::ScopedLock sl(lock);
-  sample=std::move(buf); fileSampleRate=reader->sampleRate; fileName=file.getFileName();
+  sample=std::move(buf); fileSampleRate=reader->sampleRate; fileName=file.getFileName(); for(auto& cp:chopPitch) cp=0.0f; for(auto& r:chopReverse) r=false; for(auto& l:chopLevel) l=1.0f; selectionStart=0; selectionEnd=sample.getNumSamples(); loopStart=0; loopEnd=sample.getNumSamples();
   analyse(); makeChops(1);
   return true;
 }
@@ -322,10 +355,10 @@ void SampleLabProcessor::makeChops(int mode){
 void SampleLabProcessor::triggerChop(int index,float velocity){
   if(index<0||index>=16||sample.getNumSamples()<=0) return;
   const juce::ScopedLock sl(lock);
-  auto& v=voices[index]; v.active=true; v.chop=index; v.pos=chops[index].start; v.end=chops[index].end; v.gain=velocity;
+  auto& v=voices[index]; v.active=true; v.chop=index; v.reverse=chopReverse[(size_t)index]; v.pos=v.reverse?chops[index].end-1:chops[index].start; v.end=v.reverse?chops[index].start:chops[index].end; v.gain=velocity*chopLevel[(size_t)index];
   v.stretch.reset(); v.stretch.setTransposeSemitones(totalSemitones(index));
 }
-void SampleLabProcessor::toggleLoop(){ loopOn=!loopOn; loopPos=0; loopStretch.reset(); loopStretch.setTransposeSemitones(totalSemitones(-1)); }
+void SampleLabProcessor::toggleLoop(){ loopOn=!loopOn; loopStart=0; loopEnd=sample.getNumSamples(); loopPos=0; loopStretch.reset(); loopStretch.setTransposeSemitones(totalSemitones(-1)); }
 juce::String SampleLabProcessor::keyText() const {
   if(detectedRoot<0) return "Key da verificare";
   int semis=(int)std::round(totalSemitones(-1));
@@ -376,6 +409,8 @@ juce::String SampleLabProcessor::exportChops(){
     int outLen = playMode==0 ? len : juce::jmax(1,(int)std::round(len/speed));
     juce::AudioBuffer<float> in(2,len), out(2,outLen);
     for(int ch=0;ch<2;++ch){ int src=juce::jmin(ch,sample.getNumChannels()-1); in.copyFrom(ch,0,sample,src,chops[i].start,len); }
+    if(chopReverse[(size_t)i]) in.reverse(0,len);
+    in.applyGain(chopLevel[(size_t)i]);
     if(playMode==1){ // repitch: resample, pitch follows speed
       double step=std::pow(2.0,semis/12.0);
       outLen=juce::jmax(1,(int)std::round(len/step)); out.setSize(2,outLen);
@@ -405,7 +440,12 @@ void SampleLabProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mi
   {
     auto inBus=getBusBuffer(buffer,true,0);
     float peak=0.0f;
-    for(int ch=0;ch<inBus.getNumChannels();++ch) peak=juce::jmax(peak,inBus.getMagnitude(ch,0,inBus.getNumSamples()));
+    inputChannels.store(inBus.getNumChannels());
+    float pl=inBus.getNumChannels()>0?inBus.getMagnitude(0,0,inBus.getNumSamples()):0.0f;
+    float pr=inBus.getNumChannels()>1?inBus.getMagnitude(1,0,inBus.getNumSamples()):pl;
+    inputLevelL.store(juce::jmax(pl,inputLevelL.load()*0.85f));
+    inputLevelR.store(juce::jmax(pr,inputLevelR.load()*0.85f));
+    peak=juce::jmax(pl,pr);
     inputLevel.store(juce::jmax(peak,inputLevel.load()*0.85f));
     if(recording.load() && recordBuffer.getNumSamples()>0){
       int n=inBus.getNumSamples();
@@ -430,20 +470,20 @@ void SampleLabProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mi
   float gain=juce::Decibels::decibelsToGain(apvts.getRawParameterValue("gain")->load());
   int playMode=(int)std::round(apvts.getRawParameterValue("mode")->load());
   double speed=speedFactor();
-  auto render=[&](signalsmith::stretch::SignalsmithStretch<float>& st,double& pos,double end,float vgain,int chopIndex){
+  auto render=[&](signalsmith::stretch::SignalsmithStretch<float>& st,double& pos,double end,float vgain,int chopIndex,bool reverse=false){
     float semis=totalSemitones(chopIndex);
     if(playMode==1){ // repitch vinile: resample, tono e velocita insieme
       double step=ratio*std::pow(2.0,semis/12.0);
       for(int i=0;i<n;++i){
-        if(pos>=end) break;
-        int idx=(int)pos; int idx2=juce::jmin((int)end-1,idx+1); float frac=(float)(pos-idx);
+        if(reverse ? pos<=end : pos>=end) break;
+        int idx=(int)pos; int idx2=reverse?juce::jmax((int)end,idx-1):juce::jmin((int)end-1,idx+1); float frac=(float)std::abs(pos-idx);
         for(int ch=0;ch<buffer.getNumChannels();++ch){
           int src=juce::jmin(ch,sample.getNumChannels()-1);
           float v=sample.getSample(src,juce::jmin(idx,sample.getNumSamples()-1))*(1.0f-frac)
                  +sample.getSample(src,juce::jmin(idx2,sample.getNumSamples()-1))*frac;
           buffer.addSample(ch,i,v*vgain*gain);
         }
-        pos+=step;
+        pos+=reverse?-step:step;
       }
       return;
     }
@@ -451,18 +491,18 @@ void SampleLabProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mi
     int inFrames=juce::jlimit(1,n*4,(int)std::round(n*speed));
     juce::AudioBuffer<float> in(2,inFrames), out(2,n); in.clear(); out.clear();
     for(int i=0;i<inFrames;++i){
-      if(pos>=end) break;
-      int idx=(int)pos;
-      for(int ch=0;ch<2;++ch){ int src=juce::jmin(ch,sample.getNumChannels()-1); in.setSample(ch,i,sample.getSample(src,juce::jmin(idx,sample.getNumSamples()-1))); }
-      pos+=ratio;
+      if(reverse ? pos<=end : pos>=end) break;
+      int idx=juce::jlimit(0,sample.getNumSamples()-1,(int)pos);
+      for(int ch=0;ch<2;++ch){ int src=juce::jmin(ch,sample.getNumChannels()-1); in.setSample(ch,i,sample.getSample(src,idx)); }
+      pos+=reverse?-ratio:ratio;
     }
     const float* ins[2]={in.getReadPointer(0),in.getReadPointer(1)}; float* outs[2]={out.getWritePointer(0),out.getWritePointer(1)};
     st.setTransposeSemitones(semis);
     st.process(ins,inFrames,outs,n);
     for(int ch=0;ch<buffer.getNumChannels();++ch) buffer.addFrom(ch,0,out,juce::jmin(ch,1),0,n,vgain*gain);
   };
-  if(loopOn){ render(loopStretch,loopPos,sample.getNumSamples(),1.0f,-1); if(loopPos>=sample.getNumSamples()){ loopPos=0; loopStretch.reset(); } }
-  for(auto& v:voices) if(v.active){ render(v.stretch,v.pos,v.end,v.gain,v.chop); if(v.pos>=v.end) v.active=false; }
+  if(loopOn){ int le=loopEnd>loopStart?loopEnd:sample.getNumSamples(); render(loopStretch,loopPos,le,1.0f,-1); if(loopPos>=le){ loopPos=loopStart; loopStretch.reset(); } }
+  for(auto& v:voices) if(v.active){ render(v.stretch,v.pos,v.end,v.gain,v.chop,v.reverse); if(v.reverse ? v.pos<=v.end : v.pos>=v.end) v.active=false; }
 }
 juce::AudioProcessorEditor* SampleLabProcessor::createEditor(){ return new Editor(*this); }
 void SampleLabProcessor::getStateInformation(juce::MemoryBlock& dest){ if(auto xml=apvts.copyState().createXml()) copyXmlToBinary(*xml,dest); }
