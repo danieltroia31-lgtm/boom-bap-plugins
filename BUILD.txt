@@ -1,1 +1,1 @@
-Sample Lab intelligent build
+retry 2026-12-26 capacity
