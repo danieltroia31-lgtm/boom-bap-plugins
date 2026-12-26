@@ -137,7 +137,7 @@ private:
       int sel=proc.getSelectedChop();
       chopLabel.setText("Chop selezionato: PAD "+juce::String(sel+1)+"  pitch extra "+juce::String(proc.getChopPitch(sel),0)+" semitoni", juce::dontSendNotification);
       for(int i=0;i<16;++i){ float cp2=proc.getChopPitch(i);
-        pads[i].setButtonText("PAD "+juce::String(i+1)+(cp2!=0.0f ? " ("+(cp2>0?"+":"")+juce::String(cp2,0)+")" : "")); }
+        pads[i].setButtonText("PAD "+juce::String(i+1)+(cp2!=0.0f ? juce::String(" (")+(cp2>0?"+":"")+juce::String(cp2,0)+")" : juce::String())); }
       repaint();
     }
   void refresh(){ status.setText(proc.fileName.isEmpty()?"Carica un sample per iniziare":proc.fileName, juce::dontSendNotification); repaint(); }
